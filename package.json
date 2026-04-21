@@ -1,0 +1,33 @@
+{
+  "name": "otterrtc",
+  "version": "0.1.0",
+  "description": "Real-time communication relay and terminal UI for coding agents.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=25"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsx watch src/index.ts server",
+    "bridge": "tsx src/index.ts bridge",
+    "server": "tsx src/index.ts server",
+    "session:create": "tsx src/index.ts session:create",
+    "tui": "tsx src/index.ts tui",
+    "test": "tsx --test tests/**/*.test.ts"
+  },
+  "dependencies": {
+    "blessed": "^0.1.81",
+    "commander": "^14.0.2",
+    "express": "^5.1.0",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@types/blessed": "^0.1.25",
+    "@types/express": "^5.0.3",
+    "@types/node": "^24.9.2",
+    "@types/ws": "^8.18.1",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3"
+  }
+}
