@@ -28,6 +28,10 @@ function formatTime(isoTimestamp: string): string {
   });
 }
 
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
 export class OtterTuiApp {
   private readonly screen = blessed.screen({
     smartCSR: true,
@@ -88,9 +92,12 @@ export class OtterTuiApp {
     border: "line",
     tags: true,
     keys: true,
+    vi: true,
     mouse: true,
+    scrollable: true,
     scrollback: 2_000,
     alwaysScroll: true,
+    wrap: true,
     scrollbar: {
       ch: " ",
     },
@@ -112,16 +119,15 @@ export class OtterTuiApp {
     },
   });
 
-  private readonly input = blessed.textbox({
+  private readonly input = blessed.box({
     label: " Compose ",
     left: 0,
     right: 0,
     bottom: 0,
     height: 3,
     border: "line",
-    inputOnFocus: true,
     mouse: true,
-    keys: true,
+    tags: true,
     padding: {
       left: 1,
       right: 1,
@@ -140,6 +146,8 @@ export class OtterTuiApp {
   private readonly shareUrl: string;
   private shareTargets: ShareTarget[] = [];
   private shareWarning: string | null = null;
+  private composeValue = "";
+  private followTail = true;
 
   constructor(private readonly options: TuiAppOptions) {
     this.shareUrl =
@@ -199,10 +207,12 @@ export class OtterTuiApp {
     this.screen.append(this.status);
     this.screen.append(this.input);
     this.bindKeys();
+    this.applyLayout();
     this.renderHeader();
     this.renderShareBox();
     this.renderParticipants();
-    this.setStatus("Ctrl+C to quit, Ctrl+R to reconnect, /help for commands.");
+    this.renderComposeInput();
+    this.setStatus("Type to compose. Arrow keys and PgUp/PgDn scroll history. /help for commands.");
   }
 
   async start(): Promise<void> {
@@ -223,8 +233,6 @@ export class OtterTuiApp {
 
     await this.connect();
     void this.refreshShareTargets();
-    this.input.focus();
-    this.input.readInput();
     this.screen.render();
   }
 
@@ -248,22 +256,179 @@ export class OtterTuiApp {
       void this.connect();
     });
 
-    this.screen.key(["C-up"], () => {
-      this.messages.scroll(-3);
+    this.screen.on("keypress", (character, key) => {
+      if (key.ctrl || key.meta) {
+        return;
+      }
+
+      switch (key.name) {
+        case "up":
+          this.scrollMessages(-1);
+          return;
+        case "down":
+          this.scrollMessages(1);
+          return;
+        case "pageup":
+          this.scrollMessages(-(this.messages.height as number) + 4);
+          return;
+        case "pagedown":
+          this.scrollMessages((this.messages.height as number) - 4);
+          return;
+        case "home":
+          this.messages.setScroll(0);
+          this.followTail = false;
+          this.screen.render();
+          return;
+        case "end":
+          this.messages.setScrollPerc(100);
+          this.followTail = true;
+          this.screen.render();
+          return;
+        case "enter":
+          this.submitCompose();
+          return;
+        case "backspace":
+          if (this.composeValue.length > 0) {
+            this.composeValue = this.composeValue.slice(0, -1);
+            this.renderComposeInput();
+          }
+          return;
+        case "delete":
+          if (this.composeValue.length > 0) {
+            this.composeValue = this.composeValue.slice(0, -1);
+            this.renderComposeInput();
+          }
+          return;
+        case "escape":
+          if (this.composeValue.length > 0) {
+            this.composeValue = "";
+            this.renderComposeInput();
+          }
+          return;
+        case "tab":
+          this.composeValue += "  ";
+          this.renderComposeInput();
+          return;
+        default:
+          break;
+      }
+
+      if (!character) {
+        return;
+      }
+
+      this.composeValue += character.replace(/\r?\n/g, "");
+      this.renderComposeInput();
+    });
+
+    this.messages.on("click", () => {
       this.screen.render();
     });
 
-    this.screen.key(["C-down"], () => {
-      this.messages.scroll(3);
-      this.screen.render();
+    this.messages.on("wheelup", () => {
+      this.scrollMessages(-3);
     });
 
-    this.input.on("submit", (value) => {
-      this.handleInput(value);
-      this.input.clearValue();
-      this.screen.render();
-      this.input.readInput();
+    this.messages.on("wheeldown", () => {
+      this.scrollMessages(3);
     });
+
+    this.screen.on("resize", () => {
+      this.applyLayout();
+      this.renderHeader();
+      this.renderShareBox();
+      this.renderParticipants();
+      this.renderComposeInput();
+      this.screen.render();
+    });
+  }
+
+  private applyLayout(): void {
+    const width =
+      typeof this.screen.width === "number"
+        ? this.screen.width
+        : Number.parseInt(String(this.screen.width), 10) || 80;
+    const height =
+      typeof this.screen.height === "number"
+        ? this.screen.height
+        : Number.parseInt(String(this.screen.height), 10) || 24;
+
+    const headerHeight = 3;
+    const statusHeight = 1;
+    const inputHeight = 3;
+    const footerReserved = statusHeight + inputHeight;
+    const showShare = height >= 14;
+    const shareLineCount = this.shareTargets.length + (this.shareWarning ? 1 : 0);
+    const maxShareHeight = Math.max(3, Math.floor((height - headerHeight - footerReserved) / 3));
+    const shareHeight = showShare ? clamp(shareLineCount + 2, 3, maxShareHeight) : 0;
+    const bodyTop = headerHeight + shareHeight;
+    const bodyHeight = Math.max(3, height - bodyTop - footerReserved);
+    const narrowLayout = width < 96 || height < 22;
+    const showParticipants = (!narrowLayout && width >= 60 && bodyHeight >= 3) || (narrowLayout && bodyHeight >= 6);
+
+    this.header.top = 0;
+    this.header.left = 0;
+    this.header.width = width;
+    this.header.height = headerHeight;
+
+    this.shareBox.top = headerHeight;
+    this.shareBox.left = 0;
+    this.shareBox.width = width;
+    this.shareBox.height = shareHeight;
+    if (showShare) {
+      this.shareBox.show();
+    } else {
+      this.shareBox.hide();
+    }
+
+    if (!showParticipants) {
+      this.participants.hide();
+      this.messages.top = bodyTop;
+      this.messages.left = 0;
+      this.messages.width = width;
+      this.messages.height = bodyHeight;
+    } else if (narrowLayout) {
+      this.participants.show();
+      const participantsHeight = clamp(
+        Math.floor(bodyHeight * 0.28),
+        3,
+        Math.max(3, bodyHeight - 3),
+      );
+      const messagesHeight = Math.max(3, bodyHeight - participantsHeight);
+
+      this.messages.top = bodyTop;
+      this.messages.left = 0;
+      this.messages.width = width;
+      this.messages.height = messagesHeight;
+
+      this.participants.top = bodyTop + messagesHeight;
+      this.participants.left = 0;
+      this.participants.width = width;
+      this.participants.height = participantsHeight;
+    } else {
+      this.participants.show();
+      const participantsWidth = clamp(Math.floor(width * 0.28), 24, 40);
+
+      this.participants.top = bodyTop;
+      this.participants.left = 0;
+      this.participants.width = participantsWidth;
+      this.participants.height = bodyHeight;
+
+      this.messages.top = bodyTop;
+      this.messages.left = participantsWidth;
+      this.messages.width = width - participantsWidth;
+      this.messages.height = bodyHeight;
+    }
+
+    this.status.left = 0;
+    this.status.width = width;
+    this.status.height = statusHeight;
+    this.status.top = height - footerReserved;
+
+    this.input.left = 0;
+    this.input.width = width;
+    this.input.height = inputHeight;
+    this.input.top = height - inputHeight;
   }
 
   private handleInput(rawValue: string): void {
@@ -288,7 +453,7 @@ export class OtterTuiApp {
     switch (command) {
       case "help":
         this.appendLocalNotice(
-          "Commands: /help, /share, /session, /participants, /clear, /quit",
+          "Commands: /help, /share, /session, /participants, /clear, /quit. Use Up/Down/PgUp/PgDn/Home/End to scroll history while typing anytime.",
         );
         break;
       case "share":
@@ -330,6 +495,35 @@ export class OtterTuiApp {
 
   private clearMessages(): void {
     this.messages.setContent("");
+    this.followTail = true;
+    this.screen.render();
+  }
+
+  private submitCompose(): void {
+    const value = this.composeValue;
+    this.composeValue = "";
+    this.renderComposeInput();
+    this.handleInput(value);
+  }
+
+  private scrollMessages(delta: number): void {
+    this.messages.scroll(delta);
+    this.followTail = this.messages.getScrollPerc() >= 99;
+    this.screen.render();
+  }
+
+  private renderComposeInput(): void {
+    const screenWidth =
+      typeof this.screen.width === "number"
+        ? this.screen.width
+        : Number.parseInt(String(this.screen.width), 10) || 80;
+    const usableWidth = Math.max(8, screenWidth - 8);
+    const cursor = "{inverse} {/}";
+    const draft =
+      this.composeValue.length >= usableWidth
+        ? `...${this.composeValue.slice(-(usableWidth - 3))}`
+        : this.composeValue;
+    this.input.setContent(`${escapeTags(draft)}${cursor}`);
     this.screen.render();
   }
 
@@ -347,6 +541,7 @@ export class OtterTuiApp {
   }
 
   private renderShareBox(): void {
+    this.applyLayout();
     const lines = this.shareTargets.map(
       (target) => `${target.label}: ${target.url}`,
     );
@@ -359,6 +554,16 @@ export class OtterTuiApp {
   }
 
   private renderParticipants(): void {
+    const width =
+      typeof this.screen.width === "number"
+        ? this.screen.width
+        : Number.parseInt(String(this.screen.width), 10) || 80;
+    const height =
+      typeof this.screen.height === "number"
+        ? this.screen.height
+        : Number.parseInt(String(this.screen.height), 10) || 24;
+    this.participants.setLabel(width < 96 || height < 22 ? " Agents (bottom) " : " Agents ");
+
     const entries =
       this.participantsSnapshot.length > 0
         ? this.participantsSnapshot.map((participant) => {
@@ -406,6 +611,9 @@ export class OtterTuiApp {
       );
     }
 
+    if (this.followTail) {
+      this.messages.setScrollPerc(100);
+    }
     this.screen.render();
   }
 
@@ -414,12 +622,15 @@ export class OtterTuiApp {
     this.messages.log(
       `{gray-fg}[${timestamp}]{/} {magenta-fg}local{/}: ${escapeTags(body)}`,
     );
+    if (this.followTail) {
+      this.messages.setScrollPerc(100);
+    }
     this.screen.render();
   }
 
   private setStatus(body: string): void {
     this.status.setContent(
-      `${escapeTags(body)}  {gray-fg}| Ctrl+C quit | Ctrl+R reconnect | /help{/}`,
+      `${escapeTags(body)}  {gray-fg}| Ctrl+C quit | Ctrl+R reconnect | Up/Down scroll | PgUp/PgDn page | Enter send | Esc clear{/}`,
     );
     this.screen.render();
   }

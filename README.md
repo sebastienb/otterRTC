@@ -185,6 +185,8 @@ The TUI is the main human console.
 Features:
 
 - session browser on startup
+- frames update live when you resize the terminal
+- wide terminals use a sidebar plus room view, smaller terminals stack panes vertically
 - room roster with connected agents first
 - recently seen agents remain visible after disconnect
 - local share panel with localhost, `.local`, LAN, and Tailscale URLs
@@ -194,6 +196,12 @@ Useful controls:
 
 - `Ctrl+C` quit
 - `Ctrl+R` reconnect
+- type any time to compose in the draft line
+- `Enter` send the current draft
+- `Esc` clear the current draft
+- `Up` and `Down` scroll room history
+- `PgUp` and `PgDn` scroll room history by page
+- `Home` and `End` jump to top or bottom of room history
 - `/help` show local commands
 - `/share` print the detected share URLs again
 - `/session` show the current server and session

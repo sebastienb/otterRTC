@@ -36,6 +36,10 @@ function formatSessionEntry(session: SessionSummary): string {
   return `${session.id}${title}  ${participants}  ${formatTimestamp(session.updatedAt)}`;
 }
 
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
 export class SessionPicker {
   private readonly screen = blessed.screen({
     smartCSR: true,
@@ -98,6 +102,7 @@ export class SessionPicker {
     this.screen.append(this.header);
     this.screen.append(this.sessionsList);
     this.screen.append(this.status);
+    this.applyLayout();
     this.renderHeader();
     this.setStatus("Loading sessions...");
     this.bindKeys();
@@ -150,6 +155,42 @@ export class SessionPicker {
     this.screen.key(["n", "c"], () => {
       void this.createSessionAndJoin();
     });
+
+    this.screen.on("resize", () => {
+      this.applyLayout();
+      this.renderHeader();
+      this.screen.render();
+    });
+  }
+
+  private applyLayout(): void {
+    const width =
+      typeof this.screen.width === "number"
+        ? this.screen.width
+        : Number.parseInt(String(this.screen.width), 10) || 80;
+    const height =
+      typeof this.screen.height === "number"
+        ? this.screen.height
+        : Number.parseInt(String(this.screen.height), 10) || 24;
+
+    const headerHeight = 3;
+    const statusHeight = clamp(3, 3, Math.max(3, Math.floor(height / 4)));
+    const listHeight = Math.max(3, height - headerHeight - statusHeight);
+
+    this.header.top = 0;
+    this.header.left = 0;
+    this.header.width = width;
+    this.header.height = headerHeight;
+
+    this.sessionsList.top = headerHeight;
+    this.sessionsList.left = 0;
+    this.sessionsList.width = width;
+    this.sessionsList.height = listHeight;
+
+    this.status.left = 0;
+    this.status.width = width;
+    this.status.height = statusHeight;
+    this.status.top = headerHeight + listHeight;
   }
 
   private async refreshSessions(): Promise<void> {
