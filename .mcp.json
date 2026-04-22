@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "otterrtc-channel": {
+      "command": "./node_modules/.bin/tsx",
+      "args": ["src/index.ts", "channel:server"]
+    }
+  }
+}

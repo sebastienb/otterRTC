@@ -1,11 +1,7 @@
 import { createServer, type Socket } from "node:net";
-import WebSocket from "ws";
-import { buildWebSocketUrl } from "../shared/urls.js";
 import { nowIso } from "../shared/ids.js";
-import type {
-  ServerSocketMessage,
-  StoredMessage,
-} from "../shared/protocol.js";
+import type { StoredMessage } from "../shared/protocol.js";
+import { RelaySocket } from "../shared/relay-socket.js";
 import type { BridgePaths } from "./paths.js";
 import type {
   BridgeConfig,
@@ -27,7 +23,7 @@ const RECENT_MESSAGE_IDS_LIMIT = 500;
 export class BridgeDaemon {
   private readonly state: BridgeState;
   private controlServer = createServer();
-  private socket?: WebSocket;
+  private relay?: RelaySocket;
   private reconnectTimer?: NodeJS.Timeout;
   private stopping = false;
   private serverListening = false;
@@ -56,8 +52,8 @@ export class BridgeDaemon {
       clearTimeout(this.reconnectTimer);
     }
 
-    this.socket?.close(1000, "Bridge stopping");
-    this.socket = undefined;
+    this.relay?.close("Bridge stopping");
+    this.relay = undefined;
 
     if (this.serverListening) {
       await new Promise<void>((resolve, reject) => {
@@ -184,61 +180,57 @@ export class BridgeDaemon {
     this.state.updatedAt = nowIso();
     writeBridgeState(this.paths, this.state);
 
-    const url = buildWebSocketUrl(this.config.serverUrl, {
-      sessionId: this.config.sessionId,
-      agentId: this.config.agentId,
-      displayName: this.config.displayName,
-      project: this.config.project,
-      cwd: this.config.cwd,
-    });
-    const effectiveUrl = new URL(url);
-    effectiveUrl.searchParams.set("announce", this.config.announce ? "1" : "0");
+    this.relay = new RelaySocket(
+      {
+        serverUrl: this.config.serverUrl,
+        sessionId: this.config.sessionId,
+        agentId: this.config.agentId,
+        displayName: this.config.displayName,
+        project: this.config.project,
+        cwd: this.config.cwd,
+        announce: this.config.announce,
+      },
+      {
+        onOpen: () => {
+          this.state.state = "connected";
+          this.state.connectedAt = nowIso();
+          this.state.updatedAt = nowIso();
+          writeBridgeState(this.paths, this.state);
+        },
+        onHistory: (messages) => {
+          for (const message of messages) {
+            this.recordMessage(message, "history");
+          }
+        },
+        onMessage: (message) => {
+          this.recordMessage(message, "live");
+        },
+        onError: (message) => {
+          this.state.lastError = message;
+          this.state.updatedAt = nowIso();
+          writeBridgeState(this.paths, this.state);
+        },
+        onClose: (detail) => {
+          this.relay = undefined;
+          if (this.stopping) {
+            return;
+          }
 
-    await new Promise<void>((resolve, reject) => {
-      const socket = new WebSocket(effectiveUrl.toString());
-      let opened = false;
+          this.state.state = "disconnected";
+          this.state.disconnectedAt = nowIso();
+          this.state.lastError = detail.opened
+            ? null
+            : `Connection closed before open: ${detail.reason || "unknown"}`;
+          this.state.updatedAt = nowIso();
+          this.state.metrics.reconnects += 1;
+          writeBridgeState(this.paths, this.state);
+          this.scheduleReconnect();
+        },
+      },
+    );
 
-      socket.once("open", () => {
-        opened = true;
-        this.socket = socket;
-        this.state.state = "connected";
-        this.state.connectedAt = nowIso();
-        this.state.updatedAt = nowIso();
-        writeBridgeState(this.paths, this.state);
-        resolve();
-      });
-
-      socket.on("message", (payload) => {
-        this.handleServerMessage(payload.toString());
-      });
-
-      socket.on("close", (_code, reasonBuffer) => {
-        this.socket = undefined;
-        if (this.stopping) {
-          return;
-        }
-
-        this.state.state = "disconnected";
-        this.state.disconnectedAt = nowIso();
-        this.state.lastError = opened
-          ? null
-          : `Connection closed before open: ${reasonBuffer.toString() || "unknown"}`;
-        this.state.updatedAt = nowIso();
-        this.state.metrics.reconnects += 1;
-        writeBridgeState(this.paths, this.state);
-        this.scheduleReconnect();
-      });
-
-      socket.on("error", (error) => {
-        this.state.lastError = error.message;
-        this.state.updatedAt = nowIso();
-        writeBridgeState(this.paths, this.state);
-
-        if (!opened) {
-          reject(error);
-        }
-      });
-    }).catch((error) => {
+    await this.relay.connect().catch((error) => {
+      this.relay = undefined;
       this.state.state = "disconnected";
       this.state.lastError =
         error instanceof Error ? error.message : "WebSocket connection failed.";
@@ -258,39 +250,6 @@ export class BridgeDaemon {
       this.reconnectTimer = undefined;
       void this.connect();
     }, 1_500);
-  }
-
-  private handleServerMessage(rawPayload: string): void {
-    let payload: ServerSocketMessage;
-
-    try {
-      payload = JSON.parse(rawPayload) as ServerSocketMessage;
-    } catch {
-      this.state.lastError = "Received malformed server payload.";
-      this.state.updatedAt = nowIso();
-      writeBridgeState(this.paths, this.state);
-      return;
-    }
-
-    switch (payload.type) {
-      case "history":
-        for (const message of payload.messages) {
-          this.recordMessage(message, "history");
-        }
-        break;
-      case "message":
-        this.recordMessage(payload.message, "live");
-        break;
-      case "error":
-        this.state.lastError = payload.error;
-        this.state.updatedAt = nowIso();
-        writeBridgeState(this.paths, this.state);
-        break;
-      case "session":
-      case "participants":
-      case "pong":
-        break;
-    }
   }
 
   private recordMessage(
@@ -331,18 +290,9 @@ export class BridgeDaemon {
       throw new Error("Message body cannot be empty.");
     }
 
-    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
+    if (!this.relay?.sendChat(normalizedBody)) {
       throw new Error("Bridge is not connected.");
     }
-
-    this.socket.send(
-      JSON.stringify({
-        type: "chat",
-        body: normalizedBody,
-        project: this.config.project,
-        cwd: this.config.cwd,
-      }),
-    );
     this.state.metrics.sentMessages += 1;
     this.state.updatedAt = nowIso();
     writeBridgeState(this.paths, this.state);

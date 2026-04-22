@@ -1,5 +1,8 @@
 import { resolve } from "node:path";
 import { Command, InvalidArgumentError } from "commander";
+import { formatChannelLaunchSnippet, resolveChannelConfig } from "./channel/config.js";
+import { runChannelServer } from "./channel/server.js";
+import { writeCurrentSession } from "./shared/current-session.js";
 import { defaultAgentId, defaultProjectName } from "./shared/ids.js";
 import { createSession } from "./shared/http.js";
 import { detectShareTargets } from "./shared/share-targets.js";
@@ -22,6 +25,15 @@ function parsePort(value: string): number {
   const parsed = Number.parseInt(value, 10);
   if (!Number.isInteger(parsed) || parsed <= 0 || parsed > 65_535) {
     throw new InvalidArgumentError("Port must be an integer between 1 and 65535.");
+  }
+
+  return parsed;
+}
+
+function parseNonNegativeInteger(value: string): number {
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    throw new InvalidArgumentError("Value must be a non-negative integer.");
   }
 
   return parsed;
@@ -85,6 +97,12 @@ async function main(): Promise<void> {
     .action(async (options) => {
       const serverUrl = normalizeServerUrl(options.server);
       const response = await createSession(serverUrl, options.title);
+      writeCurrentSession(process.cwd(), {
+        serverUrl,
+        sessionId: response.session.id,
+        shareUrl: response.shareUrl,
+        title: response.session.title,
+      });
       const shareTargets = await detectShareTargets(serverUrl, response.session.id);
       console.log(
         JSON.stringify(
@@ -97,6 +115,36 @@ async function main(): Promise<void> {
           2,
         ),
       );
+    });
+
+  program
+    .command("channel:env")
+    .description("Print shell exports and a Claude launch command for the OtterRTC channel.")
+    .option("--url <sessionUrl>", "Session URL that includes the session_id.")
+    .option("--server <url>", "Relay base URL.")
+    .option("--session <id>", "Session identifier.")
+    .option("--agent <id>", "Stable agent identifier.")
+    .option("--name <displayName>", "Agent display name.")
+    .option("--project <name>", "Project name to share.")
+    .option("--cwd <path>", "Working directory to share.", process.cwd())
+    .option("--announce", "Emit join/leave system messages for this channel.")
+    .option("--history <count>", "Startup history messages to replay into Claude.", parseNonNegativeInteger)
+    .option("--include-system", "Replay system messages into Claude.")
+    .action((options) => {
+      const config = resolveChannelConfig({
+        sessionUrl: options.url,
+        server: options.server,
+        session: options.session,
+        agentId: options.agent,
+        displayName: options.name,
+        project: options.project,
+        cwd: options.cwd,
+        announce: options.announce,
+        historyLimit: options.history,
+        includeSystemMessages: options.includeSystem,
+      });
+
+      console.log(formatChannelLaunchSnippet(config));
     });
 
   program
@@ -296,6 +344,36 @@ async function main(): Promise<void> {
       }
 
       await runBridgeDaemon(options.bridgeDir);
+    });
+
+  program
+    .command("channel:server")
+    .description("Internal Claude Code channel server command.")
+    .option("--url <sessionUrl>", "Session URL that includes the session_id.")
+    .option("--server <url>", "Relay base URL.")
+    .option("--session <id>", "Session identifier.")
+    .option("--agent <id>", "Stable agent identifier.")
+    .option("--name <displayName>", "Agent display name.")
+    .option("--project <name>", "Project name to share.")
+    .option("--cwd <path>", "Working directory to share.")
+    .option("--announce", "Emit join/leave system messages for this channel.")
+    .option("--history <count>", "Startup history messages to replay into Claude.", parseNonNegativeInteger)
+    .option("--include-system", "Replay system messages into Claude.")
+    .action(async (options) => {
+      const config = resolveChannelConfig({
+        sessionUrl: options.url,
+        server: options.server,
+        session: options.session,
+        agentId: options.agent,
+        displayName: options.name,
+        project: options.project,
+        cwd: options.cwd,
+        announce: options.announce,
+        historyLimit: options.history,
+        includeSystemMessages: options.includeSystem,
+      });
+
+      await runChannelServer(config);
     });
 
   await program.parseAsync(process.argv);

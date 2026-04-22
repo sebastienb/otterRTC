@@ -25,6 +25,8 @@ export function buildWebSocketUrl(
     displayName: string;
     project?: string | null;
     cwd?: string | null;
+    announce?: boolean;
+    historyLimit?: number | null;
   },
 ): string {
   const url = resolveApiUrl(baseUrl, "/ws");
@@ -39,6 +41,18 @@ export function buildWebSocketUrl(
 
   if (options.cwd) {
     url.searchParams.set("cwd", options.cwd);
+  }
+
+  if (typeof options.announce === "boolean") {
+    url.searchParams.set("announce", options.announce ? "1" : "0");
+  }
+
+  if (
+    typeof options.historyLimit === "number" &&
+    Number.isInteger(options.historyLimit) &&
+    options.historyLimit >= 0
+  ) {
+    url.searchParams.set("history_limit", String(options.historyLimit));
   }
 
   return url.toString();

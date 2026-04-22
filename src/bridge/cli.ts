@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { basename } from "node:path";
 import { InvalidArgumentError } from "commander";
 import { defaultAgentId, defaultProjectName, nowIso } from "../shared/ids.js";
+import { writeCurrentSession } from "../shared/current-session.js";
 import { normalizeServerUrl } from "../shared/urls.js";
 import type { BridgePaths } from "./paths.js";
 import { buildBridgePaths, buildBridgePathsFromDir } from "./paths.js";
@@ -223,6 +224,10 @@ export async function startBridge(options: {
     bridgeDir: paths.bridgeDir,
     sessionId: target.sessionId,
     agentId,
+  });
+  writeCurrentSession(rootDir, {
+    serverUrl: config.serverUrl,
+    sessionId: config.sessionId,
   });
 
   if (options.foreground) {

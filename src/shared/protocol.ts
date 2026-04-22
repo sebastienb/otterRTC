@@ -142,6 +142,24 @@ export function clampHistoryLimit(
   return fallback;
 }
 
+export function clampHistoryLimitAllowZero(
+  value: unknown,
+  fallback = DEFAULT_HISTORY_LIMIT,
+): number {
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0) {
+    return Math.min(value, 500);
+  }
+
+  if (typeof value === "string") {
+    const parsed = Number.parseInt(value, 10);
+    if (Number.isInteger(parsed) && parsed >= 0) {
+      return Math.min(parsed, 500);
+    }
+  }
+
+  return fallback;
+}
+
 export function isClientSocketMessage(value: unknown): value is ClientSocketMessage {
   if (!value || typeof value !== "object") {
     return false;

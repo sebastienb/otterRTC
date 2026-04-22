@@ -9,6 +9,8 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "channel:env": "tsx src/index.ts channel:env",
+    "channel:server": "tsx src/index.ts channel:server",
     "dev": "tsx watch src/index.ts server",
     "bridge": "tsx src/index.ts bridge",
     "server": "tsx src/index.ts server",
@@ -17,10 +19,12 @@
     "test": "tsx --test tests/**/*.test.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
     "blessed": "^0.1.81",
     "commander": "^14.0.2",
     "express": "^5.1.0",
-    "ws": "^8.18.3"
+    "ws": "^8.18.3",
+    "zod": "^4.3.6"
   },
   "devDependencies": {
     "@types/blessed": "^0.1.25",

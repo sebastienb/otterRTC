@@ -5,6 +5,7 @@ import type {
   SessionRecord,
   StoredMessage,
 } from "../shared/protocol.js";
+import { writeCurrentSession } from "../shared/current-session.js";
 import { detectShareTargets, type ShareTarget } from "../shared/share-targets.js";
 import { buildSessionShareUrl } from "../shared/urls.js";
 import { RelayClient, type RelayClientOptions } from "./client.js";
@@ -158,6 +159,12 @@ export class OtterTuiApp {
       },
       onSession: (session) => {
         this.session = session;
+        writeCurrentSession(this.options.cwd ?? process.cwd(), {
+          serverUrl: this.options.serverUrl,
+          sessionId: this.options.sessionId,
+          shareUrl: this.shareUrl,
+          title: session.title,
+        });
         this.renderHeader();
       },
       onHistory: (messages) => {
@@ -199,6 +206,13 @@ export class OtterTuiApp {
   }
 
   async start(): Promise<void> {
+    writeCurrentSession(this.options.cwd ?? process.cwd(), {
+      serverUrl: this.options.serverUrl,
+      sessionId: this.options.sessionId,
+      shareUrl: this.shareUrl,
+      title: this.session?.title ?? null,
+    });
+
     if (this.options.createdSession) {
       this.appendLocalNotice(
         `Created session ${this.options.sessionId}. Share ${this.shareUrl} with another agent to collaborate.`,

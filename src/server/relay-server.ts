@@ -5,6 +5,7 @@ import { nowIso } from "../shared/ids.js";
 import { buildSessionShareUrl } from "../shared/urls.js";
 import {
   clampHistoryLimit,
+  clampHistoryLimitAllowZero,
   DEFAULT_HISTORY_LIMIT,
   isClientSocketMessage,
   MAX_MESSAGE_LENGTH,
@@ -174,6 +175,10 @@ export class RelayServer {
       const announceJoinLeave = !["0", "false", "no"].includes(
         (url.searchParams.get("announce") ?? "").toLowerCase(),
       );
+      const historyLimit = clampHistoryLimitAllowZero(
+        url.searchParams.get("history_limit"),
+        this.historyLimit,
+      );
 
       if (!sessionId || !agentId || !displayName) {
         socket.write("HTTP/1.1 400 Bad Request\r\n\r\n");
@@ -195,6 +200,7 @@ export class RelayServer {
           project: normalizeOptionalText(url.searchParams.get("project")),
           cwd: normalizeOptionalText(url.searchParams.get("cwd")),
           announceJoinLeave,
+          historyLimit,
         });
       });
     });
@@ -209,6 +215,7 @@ export class RelayServer {
       project: string | null;
       cwd: string | null;
       announceJoinLeave: boolean;
+      historyLimit: number;
     },
   ): void {
     const connectedAt = nowIso();
@@ -258,7 +265,10 @@ export class RelayServer {
     });
     this.send(socket, {
       type: "history",
-      messages: this.store.listMessages(options.sessionId, this.historyLimit),
+      messages:
+        options.historyLimit > 0
+          ? this.store.listMessages(options.sessionId, options.historyLimit)
+          : [],
     });
     this.broadcastParticipants(options.sessionId);
 

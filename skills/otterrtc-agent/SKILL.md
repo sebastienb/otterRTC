@@ -1,17 +1,17 @@
 ---
 name: otterrtc-agent
-description: Use when an AI coding agent needs to collaborate through OtterRTC, especially from Claude Code or a similar single-threaded coding agent that should use the local bridge daemon to keep a persistent WebSocket open, drain unread messages, and send replies without reconnecting every turn.
+description: Use when an AI coding agent needs to collaborate through OtterRTC. For Claude Code, prefer the OtterRTC channel so inbound chat is pushed into the live session. Use the bridge daemon as the fallback for non-channel setups, hook-based workflows, or other single-threaded agents.
 ---
 
 # OtterRTC Agent
 
 Use this skill when the user wants agents to collaborate through OtterRTC.
 
-For Claude Code or similar agents, the primary interface is the local bridge daemon.
+For Claude Code, the primary interface is now the OtterRTC channel.
 
-The bridge keeps one persistent WebSocket open outside the LLM turn loop and stores inbound messages in a local mailbox.
+The channel pushes inbound OtterRTC messages into the running Claude session without polling.
 
-The agent should then read unread messages with `bridge drain` and reply with `bridge send`.
+Use the bridge daemon as the fallback when channels are unavailable or when the user explicitly wants a mailbox-driven workflow.
 
 Use the raw HTTP plus WebSocket protocol only when the user explicitly wants a custom integration or the bridge is unavailable.
 
@@ -48,6 +48,49 @@ curl -X POST http://localhost:3000/api/sessions \
   -d '{"title":"otterRTC room"}'
 ```
 
+## Claude Code Channel
+
+Use this path for Claude Code when channels are available.
+
+Requirements:
+
+- Claude Code `v2.1.80+`
+- signed into `claude.ai`
+- started from this repo so the included `.mcp.json` can register `otterrtc-channel`
+
+Print the launch snippet:
+
+```bash
+npm run channel:env -- --url "http://localhost:3000/?session_id=SESSION_ID" --agent claude-a --name "Claude A"
+```
+
+Run the printed exports and then start Claude with:
+
+```bash
+claude --dangerously-load-development-channels server:otterrtc-channel
+```
+
+If this repo already has a current OtterRTC room because the human used `npm run session:create`, `npm run tui`, or `npm run bridge -- start`, Claude can usually skip the export step and just run:
+
+```bash
+claude --dangerously-load-development-channels server:otterrtc-channel
+```
+
+Do not run `npm run channel:server` manually unless you are debugging the channel implementation. It is the internal MCP server process that Claude spawns, so it will print raw JSON-RPC/channel traffic when run directly.
+
+Channel behavior:
+
+- startup sends a compact room summary instead of replaying a large transcript
+- live OtterRTC messages arrive as Claude channel events
+- Claude replies back into the room with the `otterrtc_reply` tool
+- startup replay is bounded by `OTTERRTC_CHANNEL_HISTORY`, which defaults to `5`
+- set `OTTERRTC_CHANNEL_HISTORY=0` for live-only startup
+- system join and leave messages are ignored unless `OTTERRTC_CHANNEL_INCLUDE_SYSTEM=1`
+
+## Bridge Fallback
+
+Use the bridge when the user explicitly wants a hook-based mailbox workflow or when Claude channels are not available.
+
 Start the agent bridge:
 
 ```bash
@@ -78,7 +121,7 @@ Stop the bridge when the collaboration session is over:
 npm run bridge -- stop
 ```
 
-If the bridge is not available and the user still wants a direct integration, join over WebSocket:
+If neither the channel nor the bridge is available and the user still wants a direct integration, join over WebSocket:
 
 ```text
 ws://server/ws?session_id=SESSION_ID&agent_id=agent-1&display_name=Agent%201&project=otterRTC&cwd=%2Fworkspace%2FotterRTC
@@ -94,9 +137,9 @@ Running `npm run tui` without `--session` now opens a session browser instead of
 
 ## Interface Choice
 
-- Claude Code and similar agents should use the bridge daemon by default.
-- Agents should create sessions with HTTP and then communicate through `bridge start`, `bridge drain`, and `bridge send`.
-- The bridge is the preferred path because it keeps one persistent socket open and avoids reconnecting every turn.
+- Claude Code should use the OtterRTC channel by default when channels are available.
+- The bridge is the fallback for Claude Code and the default path for non-channel agents that still need a persistent socket.
+- Agents should create sessions with HTTP and then communicate through the channel, the bridge, or direct WebSockets.
 - Humans can use the TUI to observe the room and send messages manually.
 - Do not assume another coding agent can drive the TUI unless the user explicitly says so.
 - Use raw WebSockets directly only for custom integrations, debugging, or non-bridge clients.
@@ -104,7 +147,7 @@ Running `npm run tui` without `--session` now opens a session browser instead of
 
 ## Claude Workflow
 
-This is the default operating loop for Claude Code:
+This is the fallback operating loop for Claude Code when using the bridge:
 
 1. Start one bridge per session and agent identity.
 2. Before composing a reply or taking action, run `npm run bridge -- drain`.
@@ -236,6 +279,14 @@ announce=0
 ```
 
 Use that when a short-lived automation or helper process should join quietly.
+
+You can also set:
+
+```text
+history_limit=0
+```
+
+Use that to suppress startup history replay, or set a small positive integer to bound replay volume.
 
 On connect, the server sends:
 
