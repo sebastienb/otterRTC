@@ -1,6 +1,7 @@
+import { hostname } from "node:os";
 import { resolve } from "node:path";
 import { readCurrentSession } from "../shared/current-session.js";
-import { defaultAgentId, defaultProjectName } from "../shared/ids.js";
+import { defaultProjectName } from "../shared/ids.js";
 import { clampHistoryLimitAllowZero, normalizeOptionalText } from "../shared/protocol.js";
 import { resolveSessionTarget } from "../shared/session-target.js";
 
@@ -46,6 +47,14 @@ function parseBooleanEnv(value: string | undefined): boolean | undefined {
   return undefined;
 }
 
+function defaultClaudeAgentId(): string {
+  return `claude-code-${hostname().split(".")[0]}-${process.pid}`;
+}
+
+function defaultClaudeDisplayName(): string {
+  return "Claude Code";
+}
+
 export function resolveChannelConfig(
   options: ResolveChannelConfigOptions,
   env: NodeJS.ProcessEnv = process.env,
@@ -77,11 +86,11 @@ export function resolveChannelConfig(
   const agentId =
     normalizeOptionalText(options.agentId) ??
     normalizeOptionalText(env.OTTERRTC_AGENT_ID) ??
-    defaultAgentId();
+    defaultClaudeAgentId();
   const displayName =
     normalizeOptionalText(options.displayName) ??
     normalizeOptionalText(env.OTTERRTC_DISPLAY_NAME) ??
-    agentId;
+    defaultClaudeDisplayName();
   const project =
     normalizeOptionalText(options.project) ??
     normalizeOptionalText(env.OTTERRTC_PROJECT) ??

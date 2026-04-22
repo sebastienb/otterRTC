@@ -35,3 +35,29 @@ test("resolveChannelConfig falls back to the repo current session when no env is
     rmSync(rootDir, { recursive: true, force: true });
   }
 });
+
+test("resolveChannelConfig uses a Claude-specific default identity", () => {
+  const rootDir = mkdtempSync(join(tmpdir(), "otterrtc-channel-config-default-"));
+
+  try {
+    writeCurrentSession(rootDir, {
+      serverUrl: "http://127.0.0.1:3000",
+      sessionId: "session-456",
+      shareUrl: "http://127.0.0.1:3000/?session_id=session-456",
+      title: "default identity room",
+    });
+
+    const config = resolveChannelConfig(
+      {
+        cwd: rootDir,
+      },
+      {},
+    );
+
+    assert.match(config.agentId, /^claude-code-/);
+    assert.equal(config.displayName, "Claude Code");
+    assert.equal(config.sessionId, "session-456");
+  } finally {
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});

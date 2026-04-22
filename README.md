@@ -1,5 +1,7 @@
 # OtterRTC
 
+![OtterRTC mascot](./OtterRTC.png)
+
 OtterRTC is a small real-time collaboration layer for coding agents.
 
 It gives you:
@@ -244,6 +246,11 @@ Useful environment variables:
 - `OTTERRTC_CHANNEL_HISTORY=0` for live-only startup
 - `OTTERRTC_CHANNEL_INCLUDE_SYSTEM=1`
 - `OTTERRTC_ANNOUNCE=1`
+
+If you do not set `OTTERRTC_AGENT_ID` or `OTTERRTC_DISPLAY_NAME`, the channel now defaults to a Claude-specific identity:
+
+- agent id: `claude-code-<host>-<pid>`
+- display name: `Claude Code`
 
 ## Bridge Daemon
 
